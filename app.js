@@ -1,14 +1,14 @@
 (function () {
-  const { FAQ, ARTICLES, DOCS, CATS, RuleSearch } = window;
+  const { SECTIONS, ARTICLES, DOCS, RuleSearch } = window;
   const ART = Object.fromEntries(ARTICLES.map(a => [a.id, a]));
   const DOC = Object.fromEntries(DOCS.map(d => [d.id, d]));
-  const CAT = Object.fromEntries(CATS.map(c => [c.id, c]));
-  const V = {
-    ok: ['⭕', '가능'], no: ['❌', '안 됨'], cond: ['⚠️', '조건부'], info: ['ℹ️', '정보'], none: ['❓', '규정에 없음'],
-  };
+  const ROW = {};
+  SECTIONS.forEach(s => s.blocks.forEach(b => (b.items || []).forEach(it => { ROW[it.id] = { sec: s, it }; })));
+  const MK = { ok: ['○', '가능'], no: ['✕', '안 됨'], cond: ['△', '조건'], info: ['', '정보'], none: ['?', '원문 없음'] };
   const GROUPS = ['생활', '학업', '학교', '기타'];
 
   const view = document.getElementById('view');
+  const nav = document.getElementById('nav');
   const input = document.getElementById('q');
   const clearBtn = document.getElementById('clear');
 
@@ -16,166 +16,173 @@
   const enc = encodeURIComponent;
 
   function route() {
-    const h = location.hash.slice(1);
-    if (!h) return { r: 'home' };
+    const h = decodeURIComponent(location.hash.slice(1));
+    if (!h) return { r: 'all' };
     if (h === 'docs') return { r: 'docs' };
-    const p = new URLSearchParams(h);
+    if (SECTIONS.some(s => s.id === h)) return { r: 'all', sec: h };
+    const p = new URLSearchParams(location.hash.slice(1));
     if (p.has('q')) return { r: 'q', q: p.get('q') };
-    if (p.has('c')) return { r: 'cat', id: p.get('c') };
-    if (p.has('f')) return { r: 'card', id: p.get('f') };
     if (p.has('d')) return { r: 'doc', id: p.get('d') };
     if (p.has('a')) return { r: 'art', id: p.get('a'), h: p.get('h') || '' };
-    return { r: 'home' };
+    return { r: 'all' };
   }
 
-  const badge = v => `<span class="badge v-${v}">${V[v][1]}</span>`;
-  const cardRow = f => `<li><a class="row" href="#f=${enc(f.id)}">${badge(f.v)}<div class="grow"><div class="t">${esc(f.q)}</div><div class="s">${esc(f.a)}</div></div></a></li>`;
-  const srcLabel = a => {
-    const d = DOC[a.doc];
-    return `<span>${esc(d.name)}</span><span>${esc(a.no)} ${esc(a.t)}</span>${a.p ? `<span>${a.p}쪽</span>` : ''}`;
-  };
-  function markIn(text, hl) {
-    if (!hl) return esc(text);
-    const i = text.indexOf(hl);
+  // ── 조각들
+  const mark = m => `<span class="mk mk-${m}" title="${MK[m][1]}">${MK[m][0]}</span>`;
+  function hlIn(text, hl) {
+    const i = hl ? text.indexOf(hl) : -1;
     if (i < 0) return esc(text);
     return esc(text.slice(0, i)) + '<mark>' + esc(hl) + '</mark>' + esc(text.slice(i + hl.length));
   }
-
-  // 긴 문단은 형광펜 앞뒤만 남긴다
   function around(text, hl, pad = 70) {
     const i = text.indexOf(hl);
-    if (text.length <= hl.length + pad * 2 + 20 || i < 0) return text;
+    if (i < 0 || text.length <= hl.length + pad * 2 + 20) return text;
     const s = Math.max(0, i - pad), e = Math.min(text.length, i + hl.length + pad);
     return (s > 0 ? '… ' : '') + text.slice(s, e) + (e < text.length ? ' …' : '');
   }
-
-  function home() {
-    document.title = '민사고 규정 찾기';
-    const count = id => FAQ.filter(f => f.cat === id).length;
-    return `<div class="cats">${CATS.map(c => `<a class="cat" href="#c=${c.id}"><span class="e">${c.e}</span><span class="n">${esc(c.n)}</span><span class="c">${count(c.id)}개</span></a>`).join('')}</div>`;
+  function quote([id, hl]) {
+    const a = ART[id];
+    if (!a) return '';
+    const d = DOC[a.doc];
+    const para = a.body.find(p => p.includes(hl)) || a.body[0];
+    return `<div class="quote"><p>${hlIn(around(para, hl), hl)}</p>
+      <div class="src"><span>${esc(d.name)} ${esc(a.no)}${a.p ? `, ${a.p}쪽` : ''}</span>${d.st ? `<span class="warn">${esc(d.st)}</span>` : ''}<a href="#a=${enc(a.id)}&h=${enc(hl)}">원문 →</a></div></div>`;
   }
+  const row = (it, label) => `<li class="rule" data-id="${it.id}">
+      <button class="line" type="button" aria-expanded="false">${mark(it.m)}<span class="txt">${label ? `<span class="lab">${esc(label)}</span>` : ''}${esc(it.t)}${it.n ? `<span class="note">${esc(it.n)}</span>` : ''}</span></button>
+      <div class="more" hidden></div></li>`;
 
-  function cat(id) {
-    const c = CAT[id];
-    if (!c) return home();
-    document.title = c.n + ' | 규정 찾기';
-    return `<a class="back" href="#">← 처음</a><h1>${c.e} ${esc(c.n)}</h1><ul class="list">${FAQ.filter(f => f.cat === id).map(cardRow).join('')}</ul>`;
-  }
-
-  function results(q) {
-    document.title = q + ' | 규정 찾기';
-    const r = RuleSearch.search(q, FAQ, ARTICLES, CATS, DOCS);
-    let html = '';
-    if (r.cards.length) html += `<ul class="list">${r.cards.map(cardRow).join('')}</ul>`;
-    if (r.arts.length) {
-      html += `<h2>조항</h2><ul class="list">${r.arts.map(a => {
-        const best = bestPara(a, q);
-        return `<li><a class="row" href="#a=${enc(a.id)}"><div class="grow"><div class="t">${esc(a.t)}</div><div class="s">${esc(DOC[a.doc].name)} ${esc(a.no)}${best ? ' : ' + esc(best.slice(0, 70)) + (best.length > 70 ? '…' : '') : ''}</div></div></a></li>`;
-      }).join('')}</ul>`;
+  function block(b) {
+    let html = `<h3>${esc(b.h)}</h3>`;
+    if (b.time) {
+      html += `<table class="time">${b.time.map(([t, w, p]) => `<tr><td class="t">${t}</td><td>${esc(w)}</td><td class="p">${esc(p)}</td></tr>`).join('')}</table>`;
+      if (b.r) html += `<div class="srcline">${b.r.map(([id]) => { const a = ART[id]; return `<a href="#a=${enc(id)}">${esc(DOC[a.doc].name)} ${esc(a.no)} ${esc(a.t)} →</a>`; }).join('')}</div>`;
+    } else if (b.ladder) {
+      html += `<ol class="ladder">${b.ladder.map(([pt, w, ref], i) => `<li class="step s${i}"><a href="#a=${enc(ref[0])}&h=${enc(ref[1])}"><span class="pt">${esc(pt)}</span><span class="w">${esc(w)}</span></a></li>`).join('')}</ol>`;
+    } else {
+      html += `<ul class="rules">${b.items.map(it => row(it)).join('')}</ul>`;
     }
-    if (!html) html = `<div class="empty">찾는 내용이 없어요<br><a href="#docs"><u>원문 직접 보기</u></a></div>`;
     return html;
   }
 
-  // 검색어 조각이 가장 많이 들어 있는 문단
-  function bestPara(a, q) {
-    const c = RuleSearch.compact(q);
-    const bi = [];
-    for (let i = 0; i < c.length - 1; i++) bi.push(c.slice(i, i + 2));
-    let best = '', top = 0;
-    for (const p of a.body) {
-      const pc = RuleSearch.compact(p);
-      const s = bi.filter(b => pc.includes(b)).length;
-      if (s > top) { top = s; best = p; }
-    }
-    return best;
+  // ── 화면
+  function all() {
+    document.title = '민사고 규정 정리';
+    return SECTIONS.map(s => `<section class="sec" id="s-${s.id}"><h2><span class="e">${s.e}</span>${esc(s.n)}</h2>${s.blocks.map(block).join('')}</section>`).join('')
+      + `<a class="tolink" href="#docs">규정 원문 전체 보기 →</a>`;
   }
 
-  function card(id) {
-    const f = FAQ.find(x => x.id === id);
-    if (!f) return home();
-    document.title = f.q + ' | 규정 찾기';
-    const quotes = f.refs.map(ref => {
-      const a = ART[ref.id];
-      if (!a) return '';
-      const para = a.body.find(p => p.includes(ref.hl)) || a.body[0];
-      const d = DOC[a.doc];
-      return `<div class="quote"><p>${markIn(around(para, ref.hl), ref.hl)}</p>${d.st ? `<div class="warn">${esc(d.st)}</div>` : ''}<div class="src">${srcLabel(a)}<a href="#a=${enc(a.id)}&h=${enc(ref.hl)}">조항 전체 →</a></div></div>`;
-    }).join('');
-    const more = FAQ.filter(x => x.cat === f.cat && x.id !== f.id).slice(0, 4);
-    return `<a class="back" href="#c=${f.cat}">← ${esc(CAT[f.cat].n)}</a>
-      <h1>${esc(f.q)}</h1>
-      <div class="verdict v-${f.v}">${V[f.v][0]} ${V[f.v][1]}</div>
-      <p class="answer">${esc(f.a)}</p>
-      ${quotes}
-      ${more.length ? `<h2>같은 분야</h2><ul class="list">${more.map(cardRow).join('')}</ul>` : ''}`;
+  function results(q) {
+    document.title = q + ' | 규정 정리';
+    const r = RuleSearch.search(q, SECTIONS, ARTICLES, DOCS);
+    let html = '';
+    if (r.rows.length) html += `<ul class="rules">${r.rows.map(x => row(x.it, x.sec.n)).join('')}</ul>`;
+    if (r.arts.length) {
+      html += `<h3>원문에서</h3><ul class="plain">${r.arts.map(a => `<li><a href="#a=${enc(a.id)}"><b>${esc(a.no)} ${esc(a.t)}</b><span>${esc(DOC[a.doc].name)}</span></a></li>`).join('')}</ul>`;
+    }
+    return html || `<div class="empty">찾는 내용이 없어요</div>`;
   }
 
   function docs() {
-    document.title = '원문 | 규정 찾기';
-    return `<a class="back" href="#">← 처음</a><h1>원문</h1>` + GROUPS.map(g => {
+    document.title = '원문 | 규정 정리';
+    return `<a class="back" href="#">← 정리본</a><h2>원문</h2>` + GROUPS.map(g => {
       const ds = DOCS.filter(d => d.group === g);
-      if (!ds.length) return '';
-      return `<h2>${g}</h2><ul class="list">${ds.map(d => `<li><a class="row" href="#d=${d.id}"><div class="grow"><div class="t">${esc(d.name)}</div><div class="s">${ARTICLES.filter(a => a.doc === d.id).length}개 조항${d.p ? `, ${d.p}쪽부터` : ''}${d.st ? `, ${esc(d.st)}` : ''}</div></div></a></li>`).join('')}</ul>`;
+      return ds.length ? `<h3>${g}</h3><ul class="plain">${ds.map(d => `<li><a href="#d=${d.id}"><b>${esc(d.name)}</b><span>${ARTICLES.filter(a => a.doc === d.id).length}개 조항${d.p ? `, ${d.p}쪽` : ''}${d.st ? `, ${esc(d.st)}` : ''}</span></a></li>`).join('')}</ul>` : '';
     }).join('');
   }
 
   function doc(id) {
     const d = DOC[id];
     if (!d) return docs();
-    document.title = d.name + ' | 규정 찾기';
-    let html = `<a class="back" href="#docs">← 원문</a><h1>${esc(d.name)}</h1>`;
-    if (d.st) html += `<div class="meta">${esc(d.st)}</div>`;
-    let ch = null, open = false;
+    document.title = d.name + ' | 규정 정리';
+    let html = `<a class="back" href="#docs">← 원문</a><h2>${esc(d.name)}</h2>`, ch = null, open = false;
     for (const a of ARTICLES.filter(x => x.doc === id)) {
       if (a.ch !== ch) {
         if (open) html += '</ul>';
-        ch = a.ch;
-        html += (ch ? `<div class="ch">${esc(ch)}</div>` : '') + '<ul class="list">';
-        open = true;
+        ch = a.ch; open = true;
+        html += (ch ? `<h3>${esc(ch)}</h3>` : '') + '<ul class="plain">';
       }
-      html += `<li><a class="row" href="#a=${enc(a.id)}"><span class="no">${esc(a.no)}</span><div class="grow"><div class="t">${esc(a.t)}</div></div></a></li>`;
+      html += `<li><a href="#a=${enc(a.id)}"><b><span class="no">${esc(a.no)}</span>${esc(a.t)}</b></a></li>`;
     }
-    if (open) html += '</ul>';
-    return html;
+    return html + (open ? '</ul>' : '');
   }
 
   function art(id, hl) {
     const a = ART[id];
     if (!a) return docs();
     const d = DOC[a.doc];
-    document.title = `${a.no} ${a.t} | 규정 찾기`;
-    const cited = FAQ.filter(f => f.refs.some(r => r.id === id));
-    const body = a.body.map(p => {
-      const on = hl && p.includes(hl);
-      return `<p${on ? ' class="on"' : ''}>${on ? markIn(p, hl) : esc(p)}</p>`;
-    }).join('');
-    return `<a class="back" href="#d=${a.doc}">← ${esc(d.name)}</a>
-      <h1>${esc(a.no)} ${esc(a.t)}</h1>
-      <div class="meta">${esc(d.name)}${a.ch ? ' ' + esc(a.ch) : ''}${a.p ? `, ${a.p}쪽` : ''}</div>
-      ${d.st ? `<div class="meta" style="color:var(--cond)">${esc(d.st)}</div>` : ''}
-      <div class="body" style="margin-top:14px">${body}</div>
-      ${cited.length ? `<h2>이 조항으로 답한 질문</h2><ul class="list">${cited.map(cardRow).join('')}</ul>` : ''}`;
+    document.title = `${a.no} ${a.t} | 규정 정리`;
+    const used = Object.values(ROW).filter(x => x.it.r.some(r => r[0] === id));
+    return `<a class="back" href="javascript:history.back()">← 뒤로</a>
+      <h2>${esc(a.no)} ${esc(a.t)}</h2>
+      <div class="meta"><a href="#d=${a.doc}">${esc(d.name)}</a>${a.ch ? ` ${esc(a.ch)}` : ''}${a.p ? `, ${a.p}쪽` : ''}</div>
+      ${d.st ? `<div class="meta warn">${esc(d.st)}</div>` : ''}
+      <div class="body">${a.body.map(p => { const on = hl && p.includes(hl); return `<p${on ? ' class="on"' : ''}>${on ? hlIn(p, hl) : esc(p)}</p>`; }).join('')}</div>
+      ${used.length ? `<h3>이 조항으로 정리한 줄</h3><ul class="rules">${used.map(x => row(x.it, x.sec.n)).join('')}</ul>` : ''}`;
   }
 
+  // ── 목차
+  function buildNav() {
+    nav.innerHTML = SECTIONS.map(s => `<a href="#${s.id}" data-sec="${s.id}"><span class="e">${s.e}</span>${esc(s.n)}</a>`).join('')
+      + `<a href="#docs" class="docs-link">원문</a>`;
+  }
+  function setActive(id) {
+    nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.sec === id));
+    const on = nav.querySelector('a.on');
+    // 가로 탭일 때만 켜진 탭을 가운데로 (페이지는 안 움직이게 nav만 굴린다)
+    if (on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2 });
+  }
+  // 머리 바로 아래에 걸린 분야를 목차에 표시
+  let spyOn = false, ticking = false, current = null;
+  function spyCheck() {
+    ticking = false;
+    if (!spyOn) return;
+    const lineY = document.querySelector('.head').offsetHeight + 40;
+    let id = null;
+    view.querySelectorAll('.sec').forEach(s => { if (s.getBoundingClientRect().top <= lineY) id = s.id.slice(2); });
+    id = id || SECTIONS[0].id;
+    if (id !== current) { current = id; setActive(id); }
+  }
+  window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(spyCheck); } }, { passive: true });
+  function watchSections() { spyOn = true; current = null; spyCheck(); }
+
+  // ── 그리기
+  let lastMode = '';
   function render() {
     const r = route();
     if (r.r !== 'q' && document.activeElement !== input) input.value = '';
     if (r.r === 'q' && input.value !== r.q) input.value = r.q;
     clearBtn.hidden = !input.value;
-    view.innerHTML =
-      r.r === 'q' ? results(r.q) :
-      r.r === 'cat' ? cat(r.id) :
-      r.r === 'card' ? card(r.id) :
-      r.r === 'docs' ? docs() :
-      r.r === 'doc' ? doc(r.id) :
-      r.r === 'art' ? art(r.id, r.h) : home();
-    if (r.r === 'art' && r.h) {
+    document.body.classList.toggle('searching', r.r === 'q');
+
+    const mode = r.r === 'all' ? 'all' : r.r + ':' + (r.id || r.q || '');
+    if (mode !== lastMode || r.r === 'q') {
+      view.innerHTML = r.r === 'q' ? results(r.q) : r.r === 'docs' ? docs() : r.r === 'doc' ? doc(r.id) : r.r === 'art' ? art(r.id, r.h) : all();
+      lastMode = mode;
+      if (r.r === 'all') watchSections(); else { spyOn = false; setActive(null); }
+      if (r.r === 'q') { const first = view.querySelector('.rule'); if (first) toggle(first, true); }
+    }
+    if (r.r === 'all') {
+      const target = r.sec ? document.getElementById('s-' + r.sec) : null;
+      if (target) { target.scrollIntoView(); current = r.sec; setActive(r.sec); } else if (!r.sec) window.scrollTo(0, 0);
+    } else if (r.r === 'art' && r.h) {
       const on = view.querySelector('p.on');
-      if (on) on.scrollIntoView({ block: 'center' });
-      else window.scrollTo(0, 0);
-    } else if (r.r !== 'q') window.scrollTo(0, 0);
+      if (on) on.scrollIntoView({ block: 'center' }); else window.scrollTo(0, 0);
+    } else window.scrollTo(0, 0);
   }
+
+  function toggle(li, force) {
+    const more = li.querySelector('.more');
+    const open = force != null ? force : more.hidden;
+    if (open && !more.innerHTML) more.innerHTML = ROW[li.dataset.id].it.r.map(quote).join('');
+    more.hidden = !open;
+    li.classList.toggle('open', open);
+    li.querySelector('.line').setAttribute('aria-expanded', open);
+  }
+  view.addEventListener('click', e => {
+    const line = e.target.closest('.line');
+    if (line) toggle(line.closest('.rule'));
+  });
 
   let timer = 0;
   input.addEventListener('input', () => {
@@ -200,5 +207,7 @@
   document.addEventListener('keydown', e => {
     if (e.key === '/' && document.activeElement !== input) { e.preventDefault(); input.focus(); }
   });
+
+  buildNav();
   render();
 })();
