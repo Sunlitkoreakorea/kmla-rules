@@ -85,25 +85,58 @@ ANNEX = [
 ]
 
 
+ANNEX_TITLE = re.compile(r'^\s*\[\s*(별표\s*(\d*)|별첨)\s*\]\s*(.*)$')
+
+
 def parse(path, did):
+    """state: body(본문) → buchik(부칙) → annex(별표/별첨). 부칙 뒤의 별표 제목, 표, 비고를 모두 살린다."""
     arts, cur, chapter, seen_body = [], None, '', False
     intro = []  # 첫 조항 앞 (취지, 주요 변경 등)
-    annex = {}
+    annex = {}  # 번호 → 별표 조항 (순서 유지)
+    state, cur_annex = 'body', None
+    buchik = {'no': '부칙', 't': '시행일과 경과조치', 'ch': '부칙', 'body': []}
+
+    def start_buchik():
+        nonlocal cur, state
+        if cur:
+            arts.append(cur)
+        cur = None
+        state = 'buchik'
+
     for kind, val in blocks(path):
         if kind == 'tbl':
             lines = [' | '.join(r) for r in val]
+            if state == 'annex':
+                cur_annex['body'].extend(lines)
+                continue
             hit = next((a for a in ANNEX if a[0] == did and lines[0].startswith(a[1])), None)
-            if hit:
+            if hit and state == 'buchik':
                 key = hit[2]
-                if key in annex:  # 같은 별표가 표 두 개로 나뉜 경우 이어 붙인다
-                    annex[key]['body'].extend(lines)
-                else:
-                    annex[key] = {'no': key, 't': hit[3], 'ch': '별표', 'body': lines}
+                cur_annex = annex.setdefault(key, {'no': key, 't': hit[3], 'ch': '별표', 'body': []})
+                cur_annex['body'].extend(lines)
+                state = 'annex'
             else:
-                (cur['body'] if cur else intro).extend(lines)
+                (cur['body'] if cur else (buchik['body'] if state == 'buchik' else intro)).extend(lines)
             continue
         if TOC_LINE.search(val):
             continue  # 목차 줄
+        m = ANNEX_TITLE.match(val)
+        if m and (state != 'body' or (seen_body and arts)):
+            if state == 'body':
+                start_buchik()
+            key = '별첨' if m.group(1).startswith('별첨') else '별표' + m.group(2)
+            title = re.sub(r'\s*\([^)]*관련\)\s*$', '', m.group(3)).strip()
+            cur_annex = annex.setdefault(key, {'no': key, 't': title, 'ch': '별표', 'body': []})
+            if title and not cur_annex['t']:
+                cur_annex['t'] = title
+            state = 'annex'
+            continue
+        if state == 'annex':
+            cur_annex['body'].append(val)
+            continue
+        if state == 'buchik':
+            buchik['body'].append(val)
+            continue
         m = CHAPTER.match(val)
         if m and len(val) < 34:
             chapter = '제%s장 %s' % (m.group(1), m.group(2).strip())
@@ -112,36 +145,32 @@ def parse(path, did):
         m = ARTICLE.match(val)
         # 조 번호가 1로 되돌아가면 부칙이 시작된 것
         if m and m.group(1) == '1' and arts and not m.group(2):
-            if cur:
-                arts.append(cur)
-            cur = None
-            chapter = '부칙'
+            start_buchik()
+            buchik['body'].append(val)
             continue
-        if m and chapter != '부칙' and (seen_body or m.group(1) == '1'):
+        if re.match(r'^\s*부\s*칙', val):
+            if arts or cur:  # 목차의 '부칙' 줄은 건너뛴다
+                start_buchik()
+            continue
+        if m and (seen_body or m.group(1) == '1'):
             seen_body = True
             if cur:
                 arts.append(cur)
             no = '제%s조%s' % (m.group(1), (m.group(2) or '').replace(' ', ''))
             cur = {'no': no, 't': m.group(3).strip(), 'ch': chapter, 'body': [m.group(4).strip()] if m.group(4).strip() else []}
             continue
-        if re.match(r'^\s*부\s*칙', val):
-            if cur:
-                arts.append(cur)
-            cur = None
-            chapter = '부칙'
-            continue
-        if chapter == '부칙':
-            continue
         (cur['body'] if cur else intro).append(val)
     if cur:
         arts.append(cur)
+    if buchik['body']:
+        arts.append(buchik)
     arts.extend(annex.values())
 
     out, seen = [], set()
     if intro:
         out.append({'id': did + '-intro', 'doc': did, 'ch': '', 'no': '', 't': '제·개정 취지와 주요 내용', 'p': None, 'body': intro})
     for a in arts:
-        aid = '%s-%s' % (did, a['no'].replace('제', '').replace('조', '').replace('의', '-').replace('별표', 'b'))
+        aid = '%s-%s' % (did, a['no'].replace('제', '').replace('조', '').replace('의', '-').replace('별표', 'b').replace('별첨', 'att').replace('부칙', 'buchik'))
         while aid in seen:
             aid += 'b'
         seen.add(aid)
