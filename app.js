@@ -25,14 +25,15 @@
 
   function route() {
     const h = decodeURIComponent(location.hash.slice(1));
-    if (!h) return { r: 'all' };
+    const first = secs()[0].id;
+    if (!h) return { r: 'sec', sec: first };
     if (h === 'docs') return { r: 'docs' };
-    if (secs().some(s => s.id === h)) return { r: 'all', sec: h };
+    if (secs().some(s => s.id === h)) return { r: 'sec', sec: h };
     const p = new URLSearchParams(location.hash.slice(1));
     if (p.has('q')) return { r: 'q', q: p.get('q') };
     if (p.has('d')) return { r: 'doc', id: p.get('d') };
     if (p.has('a')) return { r: 'art', id: p.get('a'), h: p.get('h') || '' };
-    return { r: 'all' };
+    return { r: 'sec', sec: first };
   }
 
   // ── 조각들
@@ -80,20 +81,28 @@
   }
 
   // ── 화면
-  function all() {
-    document.title = mode27 ? '2027 개정안 | 민사고 규정 정리' : '민사고 규정 정리';
-    let html = mode27 ? `<div class="draftbar"><span class="stamp">초안</span><span>2027 시행 예정 초안(11. 24.) 기준, 바뀔 수 있음</span><button id="onlychg" class="chip${onlyChg ? ' on' : ''}" type="button">바뀐 줄만</button></div>` : '';
-    for (const s of secs()) {
-      let blocks = s.blocks;
-      if (mode27 && onlyChg) {
-        if (s.same) continue;
-        blocks = blocks.map(b => (b.items ? Object.assign({}, b, { items: b.items.filter(it => it.c) }) : (b.c ? b : null)))
-          .filter(b => b && (!b.items || b.items.length));
-        if (!blocks.length) continue;
-      }
-      html += `<section class="sec" id="s-${s.id}"><h2><span class="sn">${num(s)}</span>${esc(s.n)}</h2>${s.note ? `<div class="secnote">${esc(s.note)}</div>` : ''}${blocks.map(block).join('')}</section>`;
+  // 2027안에서 현행과 달라진 줄 수(줄 없는 표 블록은 1로)
+  const changed = sec => (sec.same ? 0 : sec.blocks.reduce((n, b) => n + (b.items ? b.items.filter(it => it.c).length : (b.c ? 1 : 0)), 0));
+
+  // 분야 한 쪽: 그 분야만 보이고 아래에 이전/다음
+  function page(id) {
+    const list = secs();
+    const i = Math.max(0, list.findIndex(x => x.id === id));
+    const s = list[i];
+    document.title = `${s.n} | ${mode27 ? '2027 개정안' : '민사고 규정 정리'}`;
+    let blocks = s.blocks;
+    if (mode27 && onlyChg) {
+      blocks = s.same ? [] : blocks.map(b => (b.items ? Object.assign({}, b, { items: b.items.filter(it => it.c) }) : (b.c ? b : null)))
+        .filter(b => b && (!b.items || b.items.length));
     }
-    return html + `<a class="tolink" href="#docs">규정 원문 전체 보기 →</a>`;
+    let html = mode27 ? `<div class="draftbar"><span class="stamp">초안</span><span>2027 시행 예정 초안(11. 24.) 기준, 바뀔 수 있음</span><button id="onlychg" class="chip${onlyChg ? ' on' : ''}" type="button">바뀐 줄만</button></div>` : '';
+    html += `<section class="sec" id="s-${s.id}"><h2><span class="sn">${num(s)}</span>${esc(s.n)}</h2>${s.note ? `<div class="secnote">${esc(s.note)}</div>` : ''}`
+      + (blocks.length ? blocks.map(block).join('') : `<div class="empty">${s.same ? '현행과 같아요' : '바뀐 줄이 없어요'}</div>`) + `</section>`;
+    const prev = list[i - 1], next = list[i + 1];
+    const go = (x, cls, word) => `<a class="${cls}" href="#${x.id}"><span>${word}</span><b>${num(x)} ${esc(x.n)}</b></a>`;
+    html += `<nav class="pager" aria-label="이전, 다음 분야">${prev ? go(prev, 'prev', '← 이전') : '<span></span>'}`
+      + (next ? go(next, 'next', '다음 →') : `<a class="next" href="#docs"><span>다음 →</span><b>규정 원문</b></a>`) + `</nav>`;
+    return html;
   }
 
   function results(q) {
@@ -149,7 +158,7 @@
   function buildNav() {
     nav.innerHTML = `<div class="modesw" role="group" aria-label="기준"><button type="button" data-m="now" class="${mode27 ? '' : 'on'}">현행</button><button type="button" data-m="27" class="${mode27 ? 'on' : ''}">2027안</button></div>`
       + `<div class="navlab">목차</div>`
-      + secs().map(s => `<a href="#${s.id}" data-sec="${s.id}"><span class="sn">${num(s)}</span>${esc(s.n)}</a>`).join('')
+      + secs().map(s => { const n = mode27 ? changed(s) : 0; return `<a href="#${s.id}" data-sec="${s.id}"><span class="sn">${num(s)}</span>${esc(s.n)}${n ? `<span class="cnt" title="바뀐 줄">${n}</span>` : ''}</a>`; }).join('')
       + `<a href="#docs" class="docs-link">규정 원문</a>`;
   }
   function setActive(id) {
@@ -158,20 +167,6 @@
     // 가로 탭일 때만 켜진 탭을 가운데로 (페이지는 안 움직이게 nav만 굴린다)
     if (on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2 });
   }
-  // 머리 바로 아래에 걸린 분야를 목차에 표시
-  let spyOn = false, ticking = false, current = null;
-  function spyCheck() {
-    ticking = false;
-    if (!spyOn) return;
-    const lineY = document.querySelector('.head').offsetHeight + 40;
-    let id = null;
-    view.querySelectorAll('.sec').forEach(s => { if (s.getBoundingClientRect().top <= lineY) id = s.id.slice(2); });
-    id = id || secs()[0].id;
-    if (id !== current) { current = id; setActive(id); }
-  }
-  window.addEventListener('scroll', () => { if (!ticking) { ticking = true; requestAnimationFrame(spyCheck); } }, { passive: true });
-  function watchSections() { spyOn = true; current = null; spyCheck(); }
-
   // ── 그리기
   let lastMode = '';
   function render() {
@@ -181,20 +176,15 @@
     clearBtn.hidden = !input.value;
     document.body.classList.toggle('searching', r.r === 'q');
 
-    const mode = r.r === 'all' ? 'all' : r.r + ':' + (r.id || r.q || '');
+    const mode = r.r + ':' + (r.sec || r.id || r.q || '');
     if (mode !== lastMode || r.r === 'q') {
-      view.innerHTML = r.r === 'q' ? results(r.q) : r.r === 'docs' ? docs() : r.r === 'doc' ? doc(r.id) : r.r === 'art' ? art(r.id, r.h) : all();
+      view.innerHTML = r.r === 'q' ? results(r.q) : r.r === 'docs' ? docs() : r.r === 'doc' ? doc(r.id) : r.r === 'art' ? art(r.id, r.h) : page(r.sec);
       lastMode = mode;
-      if (r.r === 'all') watchSections(); else { spyOn = false; setActive(null); }
+      setActive(r.r === 'sec' ? r.sec : null);
       if (r.r === 'q') { const first = view.querySelector('.rule'); if (first) toggle(first, true); }
-    }
-    if (r.r === 'all') {
-      const target = r.sec ? document.getElementById('s-' + r.sec) : null;
-      if (target) { target.scrollIntoView(); current = r.sec; setActive(r.sec); } else if (!r.sec) window.scrollTo(0, 0);
-    } else if (r.r === 'art' && r.h) {
-      const on = view.querySelector('p.on');
+      const on = r.r === 'art' && r.h && view.querySelector('p.on');
       if (on) on.scrollIntoView({ block: 'center' }); else window.scrollTo(0, 0);
-    } else window.scrollTo(0, 0);
+    }
   }
 
   function toggle(li, force) {
@@ -207,25 +197,22 @@
   }
   view.addEventListener('click', e => {
     if (e.target.closest('#onlychg')) {
-      onlyChg = !onlyChg; lastMode = ''; render(); window.scrollTo(0, 0);
+      onlyChg = !onlyChg; lastMode = ''; render();
       return;
     }
     const line = e.target.closest('.line');
     if (line) toggle(line.closest('.rule'));
   });
 
-  // 현행 ↔ 2027안: 보던 분야를 그대로 두고 바꾼다
+  // 현행 ↔ 2027안: 보던 분야를 그대로 두고 바꾼다(그 기준에 없는 분야면 첫 분야)
   function setMode(is27) {
     if (is27 === mode27) return;
-    const keep = current;
     mode27 = is27; onlyChg = false;
     try { localStorage.setItem(KEY, is27 ? '27' : 'now'); } catch (e) { /* 무시 */ }
     document.body.classList.toggle('m27', mode27);
     buildNav();
     lastMode = '';
     render();
-    const el = route().r === 'all' && keep && document.getElementById('s-' + keep);
-    if (el) { el.scrollIntoView(); current = keep; setActive(keep); }
   }
   nav.addEventListener('click', e => {
     const b = e.target.closest('.modesw button');
@@ -253,19 +240,16 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('popstate', render);
   document.addEventListener('keydown', e => {
-    if (e.key === '/' && document.activeElement !== input) { e.preventDefault(); input.focus(); }
+    if (e.key === '/' && document.activeElement !== input) { e.preventDefault(); input.focus(); return; }
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.altKey && !e.metaKey && !e.ctrlKey && document.activeElement !== input && route().r === 'sec') {
+      const a = view.querySelector(e.key === 'ArrowLeft' ? '.pager .prev' : '.pager .next');
+      if (a) location.hash = a.getAttribute('href');
+    }
   });
 
-  // 새로고침 때 브라우저가 예전 스크롤로 되돌리지 않게 (주소의 분야로 간다)
+  // 새로고침 때 브라우저가 예전 스크롤로 되돌리지 않게
   if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
   document.body.classList.toggle('m27', mode27);
   buildNav();
   render();
-  // 글꼴이 늦게 와서 높이가 바뀌면 주소의 분야로 한 번 더 맞춘다(그사이 사용자가 굴렸으면 그대로)
-  const y0 = window.scrollY;
-  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => {
-    const r = route();
-    const el = r.r === 'all' && r.sec && document.getElementById('s-' + r.sec);
-    if (el && Math.abs(window.scrollY - y0) < 2) el.scrollIntoView();
-  });
 })();
