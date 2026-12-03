@@ -11,7 +11,8 @@
   let mode27 = false, onlyChg = false;
   try { mode27 = localStorage.getItem(KEY) === '27'; } catch (e) { /* 저장 못 해도 현행으로 */ }
   const secs = () => (mode27 ? S27 : SECTIONS);
-  const MK = { ok: ['○', '가능'], no: ['✕', '안 됨'], cond: ['△', '조건'], info: ['', '정보'], none: ['?', '원문 없음'] };
+  // 줄 왼쪽 글자 표시. 원문을 못 구한 줄은 '미확인'
+  const MK = { ok: '허용', no: '금지', cond: '조건', info: '참고', none: '미확인' };
   const GROUPS = ['생활', '학업', '학교', '기타', '2027 개정안'];
 
   const view = document.getElementById('view');
@@ -35,7 +36,8 @@
   }
 
   // ── 조각들
-  const mark = m => `<span class="mk mk-${m}" title="${MK[m][1]}">${MK[m][0]}</span>`;
+  const mark = m => `<span class="mk mk-${m}">${MK[m]}</span>`;
+  const num = s => String(secs().findIndex(x => x.id === s.id) + 1).padStart(2, '0');
   function hlIn(text, hl) {
     const i = hl ? text.indexOf(hl) : -1;
     if (i < 0) return esc(text);
@@ -80,7 +82,7 @@
   // ── 화면
   function all() {
     document.title = mode27 ? '2027 개정안 | 민사고 규정 정리' : '민사고 규정 정리';
-    let html = mode27 ? `<div class="draftbar"><span>2027 시행 예정 초안 (11.24.) 기준, 바뀔 수 있음</span><button id="onlychg" class="chip${onlyChg ? ' on' : ''}" type="button">바뀐 줄만</button></div>` : '';
+    let html = mode27 ? `<div class="draftbar"><span class="stamp">초안</span><span>2027 시행 예정 초안(11. 24.) 기준, 바뀔 수 있음</span><button id="onlychg" class="chip${onlyChg ? ' on' : ''}" type="button">바뀐 줄만</button></div>` : '';
     for (const s of secs()) {
       let blocks = s.blocks;
       if (mode27 && onlyChg) {
@@ -89,7 +91,7 @@
           .filter(b => b && (!b.items || b.items.length));
         if (!blocks.length) continue;
       }
-      html += `<section class="sec" id="s-${s.id}"><h2><span class="e">${s.e}</span>${esc(s.n)}</h2>${s.note ? `<div class="secnote">${esc(s.note)}</div>` : ''}${blocks.map(block).join('')}</section>`;
+      html += `<section class="sec" id="s-${s.id}"><h2><span class="sn">${num(s)}</span>${esc(s.n)}</h2>${s.note ? `<div class="secnote">${esc(s.note)}</div>` : ''}${blocks.map(block).join('')}</section>`;
     }
     return html + `<a class="tolink" href="#docs">규정 원문 전체 보기 →</a>`;
   }
@@ -107,7 +109,7 @@
 
   function docs() {
     document.title = '원문 | 규정 정리';
-    return `<a class="back" href="#">← 정리본</a><h2>원문</h2>` + GROUPS.map(g => {
+    return `<a class="back" href="#">← 정리본</a><h2 class="page-h">규정 원문</h2>` + GROUPS.map(g => {
       const ds = DOCS.filter(d => d.group === g);
       return ds.length ? `<h3>${g}</h3><ul class="plain">${ds.map(d => `<li><a href="#d=${d.id}"><b>${esc(d.name)}</b><span>${ARTICLES.filter(a => a.doc === d.id).length}개 조항${d.p ? `, ${d.p}쪽` : ''}${d.st ? `, ${esc(d.st)}` : ''}</span></a></li>`).join('')}</ul>` : '';
     }).join('');
@@ -117,7 +119,7 @@
     const d = DOC[id];
     if (!d) return docs();
     document.title = d.name + ' | 규정 정리';
-    let html = `<a class="back" href="#docs">← 원문</a><h2>${esc(d.name)}</h2>`, ch = null, open = false;
+    let html = `<a class="back" href="#docs">← 규정 원문</a><h2 class="page-h">${esc(d.name)}</h2>`, ch = null, open = false;
     for (const a of ARTICLES.filter(x => x.doc === id)) {
       if (a.ch !== ch) {
         if (open) html += '</ul>';
@@ -136,7 +138,7 @@
     document.title = `${a.no} ${a.t} | 규정 정리`;
     const used = Object.values(ROW).filter(x => x.it.r.some(r => r[0] === id));
     return `<a class="back" href="javascript:history.back()">← 뒤로</a>
-      <h2>${esc(a.no)} ${esc(a.t)}</h2>
+      <h2 class="page-h"><span class="no">${esc(a.no)}</span>${esc(a.t)}</h2>
       <div class="meta"><a href="#d=${a.doc}">${esc(d.name)}</a>${a.ch ? ` ${esc(a.ch)}` : ''}${a.p ? `, ${a.p}쪽` : ''}</div>
       ${d.st ? `<div class="meta warn">${esc(d.st)}</div>` : ''}
       <div class="body">${a.body.map(p => { const on = hl && p.includes(hl); return `<p${on ? ' class="on"' : ''}>${on ? hlIn(p, hl) : esc(p)}</p>`; }).join('')}</div>
@@ -146,8 +148,9 @@
   // ── 목차
   function buildNav() {
     nav.innerHTML = `<div class="modesw" role="group" aria-label="기준"><button type="button" data-m="now" class="${mode27 ? '' : 'on'}">현행</button><button type="button" data-m="27" class="${mode27 ? 'on' : ''}">2027안</button></div>`
-      + secs().map(s => `<a href="#${s.id}" data-sec="${s.id}"><span class="e">${s.e}</span>${esc(s.n)}</a>`).join('')
-      + `<a href="#docs" class="docs-link">원문</a>`;
+      + `<div class="navlab">목차</div>`
+      + secs().map(s => `<a href="#${s.id}" data-sec="${s.id}"><span class="sn">${num(s)}</span>${esc(s.n)}</a>`).join('')
+      + `<a href="#docs" class="docs-link">규정 원문</a>`;
   }
   function setActive(id) {
     nav.querySelectorAll('a').forEach(a => a.classList.toggle('on', a.dataset.sec === id));
@@ -258,4 +261,11 @@
   document.body.classList.toggle('m27', mode27);
   buildNav();
   render();
+  // 글꼴이 늦게 와서 높이가 바뀌면 주소의 분야로 한 번 더 맞춘다(그사이 사용자가 굴렸으면 그대로)
+  const y0 = window.scrollY;
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => {
+    const r = route();
+    const el = r.r === 'all' && r.sec && document.getElementById('s-' + r.sec);
+    if (el && Math.abs(window.scrollY - y0) < 2) el.scrollIntoView();
+  });
 })();
